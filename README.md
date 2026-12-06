@@ -8,7 +8,7 @@ End-to-end reference for building, packaging, validating, and publishing SOAR co
 
 ## Table of Contents
 
-1. [Getting Started — Using the Official Template](#1-getting-started--using-the-official-template)
+1. [Getting Started](#1-getting-started)
 2. [Connector Code — What to Add Beyond the Template](#2-connector-code--what-to-add-beyond-the-template)
 3. [app.json — What to Customize](#3-appjson--what-to-customize)
 4. [Local Validation](#4-local-validation)
@@ -23,6 +23,15 @@ End-to-end reference for building, packaging, validating, and publishing SOAR co
 ---
 
 ## 1. Getting Started
+
+There are two ways to build a connector today:
+
+| Style | Tooling | Use when |
+|-------|---------|----------|
+| **Traditional** (`BaseConnector`) | Official connector template, pre-commit | Updating an existing connector, or Splunk provisions your repo from the template |
+| **SDK app** | [`splunk-soar-sdk`](https://pypi.org/project/splunk-soar-sdk/) and its `soarapps` CLI, managed with `uv` | Starting fresh on Python 3.13 and SOAR 7.0+ |
+
+Most of this guide covers the traditional template. The SDK workflow is in [soarapps command reference](#soarapps-command-reference) below.
 
 The correct order is: **request the repo from Splunk first, then develop**. The final connector lives under the `splunk-soar-connectors` GitHub org — Splunk owns and provisions the repo, not you. Your fork is your development workspace.
 
@@ -271,11 +280,11 @@ disabled
 
 ### python_version
 
-The template sets this to `"3.9, 3.13"` (comma-separated), which declares support for both versions. For future proofing avoiding inspect issues, just go with 3.13 only.
+The template sets this to `"3.9, 3.13"` (comma-separated), which declares support for both versions. The org's CI requires 3.13 to be listed. For a new app, use `"3.13"` only: Python 3.9 is deprecated on SOAR and will be removed (see [Section 8](#8-python-313-compatibility)).
 
 | Format | Meaning |
 |--------|---------|
-| `"3.9, 3.13"` | Supports both Python 3.9 (SOAR 6.x) and 3.13 (SOAR 7.0+) |
+| `"3.9, 3.13"` | Supports both Python 3.9 (SOAR 6.x, deprecated) and 3.13 (SOAR 7.0+) |
 | `"3.13"` | Targets SOAR 7.0+ only |
 | `"3"` | Legacy format for older connectors |
 
@@ -481,10 +490,11 @@ The CI check `document_commonly_used_service_ports` will fail if your `README.md
 ### phval — Phantom Validator
 
 ```bash
-pip install splunk-soar-sdk
 phval --app ./myapp/
 phval --app ./myapp/ --report report.html   # HTML report
 ```
+
+> `pip install splunk-soar-sdk` does **not** install `phval` or `phmanage`; the package only ships the `soarapps` command (checked on version 9.0.1, December 2026). There is no `phval` package on PyPI either, so use the `phval` from your existing SOAR development setup.
 
 Key checks:
 - All action identifiers in `app.json` have a matching handler in the connector
@@ -527,21 +537,38 @@ pre-commit run --all-files  # run manually against all files now
 ### Traditional app
 
 ```bash
-pip install splunk-soar-sdk
-
-# Run from parent directory of app folder
+# Run from the parent directory of the app folder, in your SOAR development environment
 phmanage compile_app --app ./myapp/
 ```
 
 To exclude files from the tarball, create `.compile_app.ignore` in the app directory — same syntax as `.gitignore`.
 
-### SDKfied app
+### SDK app
 
-Newer apps use the `uv` package manager and the `soarapps` CLI. Detected by the presence of a `uv.lock` file:
+SDK apps use the `uv` package manager and the `soarapps` CLI. CI detects them by the `uv.lock` file:
 
 ```bash
 cd myapp/
 uv run soarapps package build . --output-file /tmp/myapp.tgz
+uv run soarapps package install /tmp/myapp.tgz   # optional: install on a test SOAR instance
+```
+
+### soarapps command reference
+
+[`splunk-soar-sdk`](https://pypi.org/project/splunk-soar-sdk/) needs Python 3.13 (it does not support 3.14 yet). Its `soarapps` command covers the whole loop:
+
+| Command | What it does |
+|---------|--------------|
+| `soarapps init` | Start a new app (`src/app.py`, `tests/`, `pyproject.toml`, logos) |
+| `soarapps convert ./myapp` | Convert a `BaseConnector` app. Asset config, actions, inputs and outputs carry over; action code, custom views and webhooks must be rewritten |
+| `soarapps test` | Run unit and integration tests |
+| `soarapps manifests ...` | Work with the app manifest |
+| `soarapps package build` | Build the `.tgz` |
+| `soarapps package install` | Install the `.tgz` on a SOAR instance |
+
+```bash
+uv tool install splunk-soar-sdk
+soarapps init
 ```
 
 ### What the tarball must NOT contain
@@ -625,9 +652,11 @@ Triggered on merge to `main`:
 
 ## 8. Python 3.13 Compatibility
 
-**Deadline: April 2026** — the SOAR 7.0.0 release drops Python 3.9 support entirely. Apps not updated will fail to execute.
+Python 3.13 has been the default for apps since **SOAR 7.0**. Python 3.9 reached end of life in October 2025 and is **deprecated** on SOAR. Splunk had planned to drop it in the April 2026 release, then extended support (SOAR On-premises 8.5.0 release notes: "Support for Python 3.9 will be removed in a future release"). Treat 3.9 as going away at any release.
 
-The template already sets `"python_version": "3.9, 3.13"` to declare support for both. What you need to ensure:
+During a SOAR upgrade, apps that pass Python 3.13 validation (pylint) move to 3.13; apps that fail stay on 3.9 until 3.9 is removed. The Apps page shows which Python each app runs on.
+
+The template sets `"python_version": "3.9, 3.13"`. New apps should target `"3.13"` only. What you need to ensure:
 
 1. All code is compatible with Python 3.13 — no removed modules, no deprecated syntax
 2. All dependencies in `requirements.txt` have Python 3.13 wheels available on PyPI
@@ -719,7 +748,10 @@ All three tiers go through the same GitHub PR submission process. The `publisher
 | Resource | URL |
 |----------|-----|
 | SOAR product page | https://www.splunk.com/en_us/products/splunk-security-orchestration-and-automation.html |
-| SOAR documentation | https://docs.splunk.com/Documentation/SOAR |
+| SOAR documentation | https://help.splunk.com/en/splunk-soar |
+| How SOAR (On-premises) uses Python | https://help.splunk.com/en/splunk-soar/soar-on-premises/administer-soar-on-premises/8.4.0/introduction-to-splunk-soar-on-premises/how-soar-on-premises-uses-python |
+| How SOAR (Cloud) uses Python | https://help.splunk.com/en/splunk-soar/soar-cloud/administer-soar-cloud/introduction-to-splunk-soar-cloud/how-soar-cloud-uses-python |
+| Update your SOAR apps for Python 3.13 (Splunk Community) | https://community.splunk.com/t5/Product-News-Announcements/Update-Your-SOAR-Apps-for-Python-3-13-What-Community-Developers/ba-p/754955 |
 
 ### Tools
 
